@@ -1,9 +1,11 @@
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
+from .embeddings import DIMENSOES
 from .relogio import agora
 
 
@@ -149,6 +151,24 @@ class Contrato(Base):
     atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=agora, onupdate=agora)
 
 
+class TrechoContrato(Base):
+    """Um trecho do texto do contrato e o vetor dele (bge-m3), para a busca semântica do bot.
+
+    Gerado a partir de `Contrato.texto`; `versao` diz de qual texto e modelo, e o índice é refeito quando muda.
+    A busca é sempre dentro de um contrato (dezenas de trechos), então a comparação é exata, sem índice HNSW.
+    """
+
+    __tablename__ = "contrato_trechos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contrato_id: Mapped[int] = mapped_column(ForeignKey("contratos.id", ondelete="CASCADE"), index=True)
+    ordem: Mapped[int] = mapped_column(Integer)
+    titulo: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    texto: Mapped[str] = mapped_column(Text)
+    versao: Mapped[str] = mapped_column(String(64))
+    embedding: Mapped[list[float]] = mapped_column(Vector(DIMENSOES))
+
+
 class Auditoria(Base):
     """Quem fez o quê. Guarda principalmente alocações forçadas contra as regras e o motivo."""
 
@@ -162,6 +182,31 @@ class Auditoria(Base):
     funcionario_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     resumo: Mapped[str] = mapped_column(String(400))
     detalhes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class PesosPontuacao(Base):
+    """Pesos do score definidos no painel. Linha única (id 1); sem ela, valem os pesos padrão do motor."""
+
+    __tablename__ = "pesos_pontuacao"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_pesos_linha_unica"),
+        CheckConstraint(
+            "aderencia >= 0 AND desejaveis >= 0 AND experiencia >= 0 AND folga_carga >= 0 AND proximidade >= 0",
+            name="ck_pesos_positivos",
+        ),
+        CheckConstraint(
+            "aderencia + desejaveis + experiencia + folga_carga + proximidade = 100", name="ck_pesos_soma_100"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1, autoincrement=False)
+    aderencia: Mapped[int] = mapped_column(Integer)
+    desejaveis: Mapped[int] = mapped_column(Integer)
+    experiencia: Mapped[int] = mapped_column(Integer)
+    folga_carga: Mapped[int] = mapped_column(Integer)
+    proximidade: Mapped[int] = mapped_column(Integer)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+    atualizado_por: Mapped[str] = mapped_column(String(120), default="sistema")
 
 
 class Notificacao(Base):

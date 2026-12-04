@@ -24,7 +24,7 @@ from telegram.constants import ChatAction, ChatType
 from telegram.error import NetworkError, TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
-from . import config, provedores
+from . import config, embeddings, provedores, rag
 from . import services as sv
 from .agente import formatar as fmt
 from .agente.equipe import AssistenteEquipe
@@ -37,6 +37,7 @@ from .models import Funcionario, SolicitacaoAusencia
 log = logging.getLogger("bot")
 LIMITE = 4000  # o Telegram aceita até 4096 caracteres por mensagem
 INTERVALO_AVISOS = 15  # segundos entre leituras da caixa de saída
+INTERVALO_INDICE = 60  # segundos entre conferências de contratos a indexar
 MAX_AUDIO_SEGUNDOS = 120
 
 
@@ -438,6 +439,23 @@ async def _resumo_semanal(bot) -> None:
         await _para_gestores(bot, texto)
 
 
+async def _indexar_contratos() -> None:
+    """Contrato com texto novo ou editado no painel ganha os vetores aqui, antes da primeira pergunta.
+
+    Fica fora do ciclo de avisos: carregar o modelo e indexar um contrato longo leva alguns segundos.
+    """
+    while True:
+        try:
+            await asyncio.to_thread(rag.indexar_pendentes)
+        except asyncio.CancelledError:
+            raise
+        except embeddings.ModeloIndisponivel:
+            pass  # o motivo já foi para o log; tenta de novo na próxima volta
+        except Exception:
+            log.exception("Erro ao indexar contratos")
+        await asyncio.sleep(INTERVALO_INDICE)
+
+
 async def _ciclo(app: Application) -> None:
     while True:
         try:
@@ -460,6 +478,7 @@ async def _ciclo(app: Application) -> None:
 
 async def _ao_iniciar(app: Application) -> None:
     app.create_task(_ciclo(app))
+    app.create_task(_indexar_contratos())
 
 
 async def ao_errar(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:

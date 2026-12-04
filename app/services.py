@@ -10,16 +10,17 @@ from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from . import config, schemas
 from .allocation import (
-    Avaliacao, Janela, Proposta, Vaga, avaliar, carregar_compromissos, contrato_por_codigo, efetivo,
-    horas_por_dia, norm, propor, sobrepoe,
+    PESOS_PADRAO, Avaliacao, Janela, Proposta, Vaga, avaliar, carregar_compromissos, carregar_pesos,
+    contrato_por_codigo, efetivo, horas_por_dia, norm, propor, sobrepoe,
 )
 from .models import (
     Alocacao, Auditoria, Certificacao, Contrato, Especialidade, Funcionario, Indisponibilidade, Notificacao,
-    Requisito, SolicitacaoAusencia, Tarefa,
+    PesosPontuacao, Requisito, SolicitacaoAusencia, Tarefa,
 )
 from .relogio import agora, hoje
 from .texto import quando
@@ -54,6 +55,42 @@ def listar_auditoria(db: Session, acao: str | None = None, tarefa_id: int | None
     if tarefa_id:
         q = q.where(Auditoria.tarefa_id == tarefa_id)
     return list(db.scalars(q).all())
+
+
+# ---------- Pesos da pontuação ----------
+
+
+ROTULOS_PESOS = {
+    "aderencia": "Aderência", "desejaveis": "Desejáveis", "experiencia": "Experiência",
+    "folga_carga": "Folga de carga", "proximidade": "Proximidade",
+}
+
+
+def ultima_alteracao_pesos(db: Session):
+    return db.execute(select(PesosPontuacao.atualizado_em, PesosPontuacao.atualizado_por)).first()
+
+
+def salvar_pesos(db: Session, pesos: dict[str, int], autor: str = "sistema") -> bool:
+    """Grava os pesos e audita o antes e depois. Devolve False quando nada mudou."""
+    if set(pesos) != set(PESOS_PADRAO):
+        raise ErroNegocio("Informe o peso de todos os critérios.")
+    novos = {c: pesos[c] for c in PESOS_PADRAO}
+    if any(not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 100 for v in novos.values()):
+        raise ErroNegocio("Cada peso precisa ser um número inteiro de 0 a 100.")
+    if (soma := sum(novos.values())) != 100:
+        raise ErroNegocio(f"A soma dos pesos precisa ser 100. Agora está em {soma}.")
+
+    antes = carregar_pesos(db)
+    if novos == antes:
+        return False
+    campos = {**novos, "atualizado_em": agora(), "atualizado_por": (autor or "sistema")[:120]}
+    db.execute(
+        insert(PesosPontuacao).values(id=1, **campos).on_conflict_do_update(index_elements=["id"], set_=campos)
+    )
+    mudancas = ", ".join(f"{ROTULOS_PESOS[c]} {antes[c]} → {novos[c]}" for c in novos if antes[c] != novos[c])
+    auditar(db, "pesos", f"Pesos da pontuação: {mudancas}", autor, detalhes={"antes": antes, "depois": novos})
+    db.commit()
+    return True
 
 
 def _avisar(db: Session, f: Funcionario, tipo: str, t: Tarefa, texto: str, alocacao: Alocacao | None = None) -> None:
@@ -354,8 +391,8 @@ def gerar_proposta(db: Session, t: Tarefa) -> Proposta:
     return prop
 
 
-def _avaliar_par(f: Funcionario, req, janela: Janela, comps, contrato) -> tuple[Avaliacao, list[str]]:
-    av = avaliar(f, efetivo(req, contrato), janela, comps[f.id], remanejar=False)
+def _avaliar_par(f: Funcionario, req, janela: Janela, comps, contrato, pesos) -> tuple[Avaliacao, list[str]]:
+    av = avaliar(f, efetivo(req, contrato), janela, comps[f.id], remanejar=False, pesos=pesos)
     motivos = list(av.motivos)
     if norm(f.papel) != norm(req.papel):
         motivos.insert(0, f"papel '{f.papel}' diferente do pedido '{req.papel}'")
@@ -405,9 +442,10 @@ def confirmar(
     janela = Janela.de(t)
     contrato = contrato_por_codigo(db, t.contrato)
     comps = carregar_compromissos(db, janela, ids)
+    pesos = carregar_pesos(db)
     resultados, problemas = [], {}
     for rid, fid in pares:
-        av, motivos = _avaliar_par(funcs[fid], reqs[rid], janela, comps, contrato)
+        av, motivos = _avaliar_par(funcs[fid], reqs[rid], janela, comps, contrato, pesos)
         if motivos:
             problemas[funcs[fid].nome] = motivos
         resultados.append((rid, funcs[fid], av, motivos))
@@ -491,7 +529,7 @@ def avaliar_na_vaga(db: Session, t: Tarefa, req: Requisito, funcionario_id: int)
     f = obter_funcionario(db, funcionario_id)
     janela = Janela.de(t)
     av, motivos = _avaliar_par(f, req, janela, carregar_compromissos(db, janela, [f.id]),
-                               contrato_por_codigo(db, t.contrato))
+                               contrato_por_codigo(db, t.contrato), carregar_pesos(db))
     return f, av, motivos
 
 
@@ -559,10 +597,12 @@ def revalidar_confirmadas(db: Session, t: Tarefa, janela: Janela | None = None) 
     reqs = {r.id: r for r in t.requisitos}
     contrato = contrato_por_codigo(db, t.contrato)
     comps = carregar_compromissos(db, janela, [a.funcionario_id for a in confirmadas])
+    pesos = carregar_pesos(db)
     out = []
     for a in confirmadas:
         req = reqs.get(a.requisito_id)
-        motivos = ["a vaga foi removida"] if req is None else _avaliar_par(a.funcionario, req, janela, comps, contrato)[1]
+        motivos = (["a vaga foi removida"] if req is None
+                   else _avaliar_par(a.funcionario, req, janela, comps, contrato, pesos)[1])
         if motivos:
             out.append((a, motivos))
     return out
@@ -791,7 +831,8 @@ def responder_notificacao(
 def criar_solicitacao(db: Session, f: Funcionario, inicio: datetime, fim: datetime, motivo: str) -> SolicitacaoAusencia:
     if fim <= inicio:
         raise ErroNegocio("fim deve ser depois do início")
-    s = SolicitacaoAusencia(funcionario_id=f.id, funcionario=f, inicio=inicio, fim=fim, motivo=motivo or "outro")
+    s = SolicitacaoAusencia(funcionario_id=f.id, funcionario=f, inicio=inicio, fim=fim,
+                            motivo=(motivo or "outro")[:120])
     db.add(s)
     db.flush()
     auditar(db, "solicitacao", f"{f.nome} pediu ausência ({s.motivo}): {quando(inicio, fim)}",
@@ -811,7 +852,7 @@ def decidir_solicitacao(db: Session, s: SolicitacaoAusencia, aprovar: bool, auto
     """Aprovar registra a ausência e devolve as alocações confirmadas que ela atinge."""
     if s.status != "pendente":
         raise ErroNegocio(f"Esse pedido já foi {s.status}", 409)
-    s.status, s.decidida_em, s.decidida_por = ("aprovada" if aprovar else "recusada"), agora(), autor
+    s.status, s.decidida_em, s.decidida_por = ("aprovada" if aprovar else "recusada"), agora(), autor and autor[:120]
     if not aprovar:
         auditar(db, "solicitacao", f"Pedido de ausência de {s.funcionario.nome} recusado", autor,
                 funcionario_id=s.funcionario_id)

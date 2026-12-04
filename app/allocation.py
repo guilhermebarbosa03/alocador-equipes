@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import config
-from .models import Alocacao, Contrato, Funcionario, Indisponibilidade, Tarefa
+from .models import Alocacao, Contrato, Funcionario, Indisponibilidade, PesosPontuacao, Tarefa
 from .texto import mesma_cidade, norm
 
 __all__ = ["norm"]  # reexportado: vários módulos importam norm daqui
@@ -30,8 +30,14 @@ JORNADA_INICIO = time(8)
 JORNADA_FIM = time(17)
 EPS = 1e-6
 
-PESOS = {"aderencia": 40, "desejaveis": 15, "experiencia": 15, "folga_carga": 25, "proximidade": 5}
+PESOS_PADRAO = {"aderencia": 40, "desejaveis": 15, "experiencia": 15, "folga_carga": 25, "proximidade": 5}
 PRIORIDADE_REMANEJO = 4  # tarefas a partir desta prioridade sugerem tirar gente de tarefas menos importantes
+
+
+def carregar_pesos(db: Session) -> dict[str, int]:
+    """Pesos salvos no painel, lidos direto do banco para o app e o bot verem a mudança na hora."""
+    linha = db.execute(select(*(getattr(PesosPontuacao, c) for c in PESOS_PADRAO))).first()
+    return dict(zip(PESOS_PADRAO, linha)) if linha else dict(PESOS_PADRAO)
 
 
 def sobrepoe(a_ini: datetime, a_fim: datetime, b_ini: datetime, b_fim: datetime) -> bool:
@@ -315,7 +321,10 @@ def _motivos_de_agenda(f: Funcionario, janela: Janela, comp: Compromissos, novas
     return motivos, ocupacao
 
 
-def avaliar(f: Funcionario, req, janela: Janela, comp: Compromissos, remanejar: bool = True) -> Avaliacao:
+def avaliar(
+    f: Funcionario, req, janela: Janela, comp: Compromissos, remanejar: bool = True,
+    pesos: dict[str, int] = PESOS_PADRAO,
+) -> Avaliacao:
     motivos: list[str] = []
     do_contrato = getattr(req, "certs_contrato", frozenset())
     contrato = getattr(req, "contrato", None)
@@ -381,11 +390,11 @@ def avaliar(f: Funcionario, req, janela: Janela, comp: Compromissos, remanejar: 
     else:
         proximidade = 0.5
     score = (
-        PESOS["aderencia"] * aderencia
-        + PESOS["desejaveis"] * desejaveis
-        + PESOS["experiencia"] * experiencia
-        + PESOS["folga_carga"] * folga
-        + PESOS["proximidade"] * proximidade
+        pesos["aderencia"] * aderencia
+        + pesos["desejaveis"] * desejaveis
+        + pesos["experiencia"] * experiencia
+        + pesos["folga_carga"] * folga
+        + pesos["proximidade"] * proximidade
     )
 
     partes = [f"{i['nome']} nv{skills[norm(i['nome'])]}" for i in req_sk if norm(i["nome"]) in skills]
@@ -529,6 +538,7 @@ def propor(
     janela = Janela.de(tarefa)
     comps = carregar_compromissos(db, janela, [f.id for f in funcionarios])
     contrato = contrato_por_codigo(db, tarefa.contrato)
+    pesos = carregar_pesos(db)
 
     confirmados_por_req: dict[int | None, list[int]] = defaultdict(list)
     if tarefa.id is not None:
@@ -550,11 +560,11 @@ def propor(
             if f.id in confirmado_em:
                 if req.id is not None and confirmado_em[f.id] == req.id:
                     continue  # já está nesta vaga
-                a = avaliar(f, spec, janela, comps[f.id])
+                a = avaliar(f, spec, janela, comps[f.id], pesos=pesos)
                 outra = papel_de.get(confirmado_em[f.id], "outra função")
                 a = replace(a, motivos=[*a.motivos, f"já confirmado(a) nesta tarefa, na vaga de {outra}"])
             else:
-                a = avaliar(f, spec, janela, comps[f.id])
+                a = avaliar(f, spec, janela, comps[f.id], pesos=pesos)
             lista.append(a)
         avaliacoes[id(req)] = lista
 

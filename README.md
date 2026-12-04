@@ -7,7 +7,40 @@ Cadastro de funcionários, disponibilidade e alocação de pessoas em tarefas e 
 - **Fase 3 (parcial):** contratos com exigências que o motor aplica sozinho e consulta de cláusulas pelo bot.
 - **Fase 4:** avisos para a equipe pelo Telegram, modo equipe no bot e resumo semanal de certificações.
 
-## Rodar sem Docker (SQLite)
+## Rodar com Docker
+
+O Docker é a forma principal de rodar o sistema: sobe Postgres (com pgvector), painel e bot juntos.
+O primeiro build baixa o modelo de busca nos contratos (~2,2 GB) para dentro da imagem.
+Copie `.env.example` para `.env` e defina `POSTGRES_PASSWORD` e `SECRET_KEY`.
+
+```bash
+docker compose up -d --build
+```
+
+```bash
+docker compose exec app python -m scripts.seed
+```
+
+- Painel: http://localhost:8000
+- Documentação da API: http://localhost:8000/docs
+- `docker compose exec app python -m scripts.seed --reset` apaga o banco e recria os dados de exemplo.
+
+Os containers rodam com usuário sem privilégios, no fuso `America/Sao_Paulo`, e o `app` tem healthcheck
+em `/saude` (que também testa o banco). O Postgres fica no volume `pgdata` e aceita conexões só deste
+computador, na porta `5433` (`POSTGRES_PORT` muda a porta).
+
+## Desenvolver com venv
+
+A venv roda o código Python direto na máquina, com recarga automática, e usa o Postgres do Docker.
+Pare o painel e o bot dos containers para liberar a porta 8000 e o token do Telegram:
+
+```bash
+docker compose stop app bot
+```
+
+```bash
+docker compose up -d db
+```
 
 ```bash
 python -m venv .venv
@@ -18,33 +51,8 @@ python -m venv .venv
 ```
 
 ```bash
-.venv\Scripts\python -m scripts.seed
-```
-
-```bash
 .venv\Scripts\python -m uvicorn app.main:app --reload
 ```
-
-- Painel: http://localhost:8000
-- Documentação da API: http://localhost:8000/docs
-- `python -m scripts.seed --reset` apaga o banco e recria os dados de exemplo.
-
-Painel e bot podem rodar juntos no mesmo `alocacao.db`: o SQLite usa WAL e espera a escrita do outro
-processo em vez de falhar com "database is locked".
-
-## Rodar com Docker (Postgres + pgvector)
-
-```bash
-docker compose up -d --build
-```
-
-```bash
-docker compose exec app python -m scripts.seed
-```
-
-Defina `POSTGRES_PASSWORD` e `SECRET_KEY` num arquivo `.env` (veja `.env.example`). Os containers rodam
-com usuário sem privilégios, no fuso `America/Sao_Paulo`, e o `app` tem healthcheck em `/saude`
-(que também testa o banco).
 
 ## Segurança do painel e da API
 
@@ -76,24 +84,25 @@ Os avisos de tela ("Proposta gerada") vão num cookie assinado de vida curta, n�
 6. Confira tudo de uma vez. O comando faz uma chamada de teste ao modelo de IA e não mostra segredos:
 
 ```bash
-.venv\Scripts\python -m scripts.verificar
+docker compose exec bot python -m scripts.verificar
 ```
 
 ### Rodar
 
+O `docker compose up -d` já sobe o bot junto, lendo o `.env`. Depois de mudar o `.env`, aplique com:
+
+```bash
+docker compose up -d
+```
+
 Testar o agente no terminal, sem Telegram:
 
 ```bash
-.venv\Scripts\python -m app.agente.cli
+docker compose exec bot python -m app.agente.cli
 ```
 
-Bot do Telegram:
-
-```bash
-.venv\Scripts\python -m app.bot
-```
-
-Com Docker, o `docker compose up -d` já sobe o bot junto, lendo o `.env`.
+Na venv, os comandos equivalentes são `.venv\Scripts\python -m scripts.verificar`,
+`.venv\Scripts\python -m app.agente.cli` e `.venv\Scripts\python -m app.bot`.
 
 ### Trocar o modelo de IA
 
@@ -177,7 +186,7 @@ início ─┬─> interpretar ─┬─> consultar ─────────�
   (criar tarefa, registrar ausência, consultar...) e preenche os campos.
 - **Decisões em código.** Prévias, horários padrão (08h–17h, ou dia inteiro para ausências), escolha das
   pessoas e textos de resposta não gastam cota e não inventam dados.
-- **Aprovação.** As pausas usam `interrupt()` do LangGraph. O estado fica em `agente.db`, então uma
+- **Aprovação.** As pausas usam `interrupt()` do LangGraph. O estado fica no Postgres, então uma
   aprovação pendente sobrevive a reinícios do bot. Mensagens e botões da mesma conversa são processados
   em fila: dois toques rápidos não disputam o mesmo estado.
 - **Contexto do modelo.** Recebe a data de hoje, a lista de funcionários (nome, função, especialidades,
@@ -198,9 +207,18 @@ início ─┬─> interpretar ─┬─> consultar ─────────�
 | `/semana` | Funcionários × dias: tarefas, propostas, ausências e horas da carga semanal |
 | `/funcionarios/{id}` | Agenda, ausências, cadastro e o link `.ics` para assinar a agenda no celular |
 | `/contratos` | Exigências por contrato, texto das cláusulas e extração das exigências com IA |
+| `/pesos` | Peso de cada critério da pontuação, com soma 100 e opção de restaurar o padrão |
 | `/auditoria` | Quem fez o quê; alocações forçadas contra as regras, com o motivo |
 
 ## Testes
+
+Os testes usam o banco `alocacao_teste`, criado automaticamente e separado dos dados do sistema.
+
+```bash
+docker compose run --rm -v ./tests:/srv/tests app python -m pytest -q -p no:cacheprovider
+```
+
+Pela venv, com o serviço `db` ligado:
 
 ```bash
 .venv\Scripts\python -m pytest -q
@@ -221,7 +239,8 @@ Para cada vaga da tarefa (ex.: "2× técnico com Elétrica ≥ 3 e NR10"):
    - dentro da jornada diária e da carga semanal;
    - pelo menos 11h de descanso entre jornadas (CLT art. 66, `DESCANSO_MIN_HORAS`);
    - entre dois serviços de campo em cidades diferentes, tempo de deslocamento (`DESLOCAMENTO_MIN_MINUTOS`, 60).
-2. **Pontuação de 0 a 100** dos que passaram:
+2. **Pontuação de 0 a 100** dos que passaram. Os pesos abaixo são o padrão e podem ser ajustados em `/pesos`;
+   a mudança fica no banco, entra na auditoria e vale para as próximas propostas:
    - aderência às especialidades exigidas (40);
    - especialidades desejáveis (15);
    - experiência (15);
@@ -260,8 +279,24 @@ certificações e a experiência mínima do contrato; o motivo da rejeição diz
 contrato exige técnico de segurança e a tarefa não tem essa vaga, o painel e o bot avisam.
 
 O texto das cláusulas fica no cadastro. O bot responde perguntas citando os trechos mais ligados à
-pergunta (busca por palavras, sem embeddings: funciona em SQLite e Postgres, sem modelo local). No painel,
-"Extrair exigências do texto com IA" lê o contrato com o modelo de IA uma vez e soma o que encontrar; revise antes.
+pergunta, por busca semântica (RAG):
+
+1. **Divisão:** `app/contratos.py` corta o texto seguindo a estrutura do contrato. Cada cláusula
+   (`CLÁUSULA 5`, `IV –`, `3.`) é um assunto; os itens dela (`5.1`, `a)`, `§ 1º`) ficam juntos em trechos de
+   até 1.200 caracteres e levam o cabeçalho da cláusula. Cláusula longa vira várias partes, cortadas em fim
+   de frase, com 200 caracteres repetidos entre uma parte e a seguinte.
+2. **Vetores:** cada trecho vira um vetor de 1024 dimensões com o modelo **BAAI/bge-m3**, que roda na própria
+   máquina (ONNX, via `fastembed`). O modelo é fixo e vale para qualquer `LLM_PROVIDER`.
+3. **Armazenamento:** os vetores ficam no Postgres, na tabela `contrato_trechos` (pgvector). A busca é sempre
+   dentro de um contrato, com comparação exata por distância de cosseno.
+4. **Resposta:** a pergunta vira vetor, e o bot cita até 3 trechos com similaridade de pelo menos 0,45.
+
+O bot indexa sozinho: a cada minuto confere os contratos com texto novo ou editado e, se a pergunta chegar
+antes, indexa na hora. O modelo ocupa cerca de 2,5 GB de memória no container do bot. No Docker ele vem
+dentro da imagem; na venv é baixado na primeira busca para `.modelos/` (`python -m app.embeddings` baixa antes).
+
+No painel, "Extrair exigências do texto com IA" lê o contrato com o modelo de IA uma vez e soma o que
+encontrar; revise antes.
 
 ## Estrutura
 
@@ -269,7 +304,9 @@ pergunta (busca por palavras, sem embeddings: funciona em SQLite e Postgres, sem
 |---|---|
 | `app/allocation.py` | Motor de regras, pontuação e escolha (puro, sem LLM) |
 | `app/services.py` | Regras de negócio: criar, propor, confirmar, substituir, editar, auditoria, avisos |
-| `app/contratos.py` | Busca de cláusulas e extração de exigências |
+| `app/contratos.py` | Divisão do texto em trechos e extração de exigências |
+| `app/rag.py` | Indexação e busca semântica nas cláusulas (pgvector) |
+| `app/embeddings.py` | Modelo de embeddings local (bge-m3) |
 | `app/agente/grafo.py` | Grafo LangGraph, aprovações e a classe `Agente` |
 | `app/agente/equipe.py` | Modo equipe do bot (o próprio funcionário) |
 | `app/agente/intencoes.py` | Intenções que o modelo pode escolher |
@@ -308,8 +345,6 @@ pergunta (busca por palavras, sem embeddings: funciona em SQLite e Postgres, sem
 
 ## Próximos passos
 
-- **Busca semântica nos contratos.** Hoje a busca é por palavras. Com muitos contratos, vale gerar
-  embeddings (por exemplo `gemini-embedding-001`) e guardar no pgvector, que já está no Docker.
 - **Migrações com Alembic.** Hoje as tabelas novas são criadas no start e os ajustes de banco antigo ficam
   em `app/db.py`; mudanças em colunas existentes vão precisar de migração.
 - **Usuários e permissões.** O login atual é uma senha única de gestor.

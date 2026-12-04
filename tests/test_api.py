@@ -21,6 +21,17 @@ def _tarefa(client, **kw):
     return r.json()
 
 
+def test_texto_maior_que_a_coluna_vira_erro_de_validacao(client):
+    base = {"nome": "Ana", "papel": "tecnico"}
+    assert client.post("/api/funcionarios", json={**base, "email": "x" * 121}).status_code == 422
+    assert client.post("/api/funcionarios", json={**base, "base": "x" * 121}).status_code == 422
+    tarefa = {"titulo": "Visita", "inicio": em(1, 8).isoformat(), "fim": em(1, 17).isoformat(),
+              "requisitos": [{"papel": "tecnico"}]}
+    assert client.post("/api/tarefas", json={**tarefa, "local": "x" * 161}).status_code == 422
+    assert client.post("/api/tarefas", json={**tarefa, "contrato": "x" * 121}).status_code == 422
+    assert client.post("/api/contratos", json={"codigo": "CT-1", "cliente": "x" * 161}).status_code == 422
+
+
 def test_fluxo_completo_pela_api(client):
     ana = _func(client, "Ana", anos_experiencia=8)
     _func(client, "Beto", anos_experiencia=2)

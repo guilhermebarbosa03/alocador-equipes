@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Pesos{% endblock %}
+{% block content %}
+<h1>Pesos da pontuação</h1>
+
+<form class="card" method="post" action="/pesos" id="form-pesos" style="max-width:720px">
+  {{ csrf() }}
+  <p class="muted small" style="margin-top:0">
+    Definem quanto cada critério vale no score de 0 a 100. A soma precisa ser 100.
+    Propostas novas usam estes valores, e alocações já gravadas mantêm a nota que receberam.
+  </p>
+  <div class="table-scroll">
+    <table>
+      <tr><th>Critério</th><th style="width:100px">Peso</th><th style="width:70px">Padrão</th></tr>
+      {% for chave, ajuda in criterios %}
+      <tr>
+        <td><label for="peso-{{ chave }}" style="margin:0; color:var(--fg); font-size:15px">{{ rotulos[chave] }}</label>
+          <span class="muted small">{{ ajuda }}</span></td>
+        <td><input id="peso-{{ chave }}" class="peso" type="number" name="{{ chave }}" min="0" max="100" step="1"
+                   inputmode="numeric" required value="{{ valores[chave] }}" style="margin:0"></td>
+        <td class="muted">{{ padrao[chave] }}</td>
+      </tr>
+      {% endfor %}
+      <tr>
+        <td><strong>Total</strong></td>
+        <td><span class="score" id="total-pesos" aria-live="polite"></span></td>
+        <td class="muted">100</td>
+      </tr>
+    </table>
+  </div>
+  <div class="actions">
+    <button type="submit" id="salvar-pesos">Salvar</button>
+    <button type="submit" class="sec" name="acao" value="padrao" formnovalidate>Restaurar padrão</button>
+    <span class="small" id="aviso-pesos" style="color:var(--bad)"></span>
+  </div>
+  {% if ultima %}
+  <p class="muted small" style="margin:12px 0 0">Última alteração em {{ ultima.atualizado_em|dt }}, por {{ ultima.atualizado_por }}.</p>
+  {% endif %}
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const campos = [...document.querySelectorAll('.peso')];
+  const total = document.getElementById('total-pesos');
+  const salvar = document.getElementById('salvar-pesos');
+  const aviso = document.getElementById('aviso-pesos');
+  function atualizar() {
+    const soma = campos.reduce((s, c) => s + (Number(c.value) || 0), 0);
+    total.textContent = soma;
+    total.style.color = soma === 100 ? 'var(--ok)' : 'var(--bad)';
+    salvar.disabled = soma !== 100;
+    salvar.style.opacity = soma === 100 ? '' : '.5';
+    aviso.textContent = soma === 100 ? '' : (soma < 100 ? `Faltam ${100 - soma} pontos.` : `Sobram ${soma - 100} pontos.`);
+  }
+  campos.forEach(c => c.addEventListener('input', atualizar));
+  atualizar();
+})();
+</script>
+{% endblock %}

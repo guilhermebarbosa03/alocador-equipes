@@ -6,3 +6,5 @@ __pycache__/
 *.db-wal
 .env
 .secret_key
+# modelo de embeddings baixado pela venv (python -m app.embeddings)
+.modelos/

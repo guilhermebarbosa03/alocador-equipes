@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from . import config, contratos, parsing, provedores, schemas, seguranca
 from . import services as sv
-from .allocation import disponiveis, horas_por_dia, propor, segunda_da_semana
+from .allocation import PESOS_PADRAO, carregar_pesos, disponiveis, horas_por_dia, propor, segunda_da_semana
 from .db import get_db
 from .models import Indisponibilidade, SolicitacaoAusencia
 from .relogio import agora, hoje, para_utc
@@ -748,6 +748,49 @@ def remover_contrato(contrato_id: int, db: Session = Depends(get_db)):
     codigo = c.codigo
     sv.remover_contrato(db, c, AUTOR)
     return _redir("/contratos", msg=f"Contrato {codigo} removido. Tarefas com esse código deixam de ter regras extras.")
+
+
+# ---------- pesos da pontuação ----------
+
+
+CRITERIOS_PESOS = [
+    ("aderencia", "Nível nas especialidades exigidas pela vaga."),
+    ("folga_carga", "Horas livres na semana, já contando a tarefa. Distribui o trabalho pela equipe."),
+    ("desejaveis", "Nível nas especialidades desejáveis da vaga."),
+    ("experiencia", "Anos de experiência. Dez anos ou mais valem o peso cheio."),
+    ("proximidade", "Em serviço de campo, cidade base igual à cidade do local."),
+]
+
+
+def _tela_pesos(request: Request, db: Session, valores: dict, erro: str | None = None, status: int = 200):
+    ctx = _ctx(request, criterios=CRITERIOS_PESOS, rotulos=sv.ROTULOS_PESOS, valores=valores, padrao=PESOS_PADRAO,
+               ultima=sv.ultima_alteracao_pesos(db))
+    if erro:
+        ctx["erro"] = erro
+    return templates.TemplateResponse(request, "pesos.html", ctx, status_code=status)
+
+
+@router.get("/pesos", response_class=HTMLResponse)
+def pesos(request: Request, db: Session = Depends(get_db)):
+    return _tela_pesos(request, db, carregar_pesos(db))
+
+
+@router.post("/pesos", response_class=HTMLResponse)
+async def salvar_pesos(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    if form.get("acao") == "padrao":
+        novos = dict(PESOS_PADRAO)
+    else:
+        digitados = {c: str(form.get(c) or "").strip() for c in PESOS_PADRAO}
+        if not all(v.isascii() and v.isdigit() and len(v) <= 3 for v in digitados.values()):
+            return _tela_pesos(request, db, digitados, "Cada peso precisa ser um número inteiro de 0 a 100.", 400)
+        novos = {c: int(v) for c, v in digitados.items()}
+    try:
+        mudou = sv.salvar_pesos(db, novos, AUTOR)
+    except sv.ErroNegocio as e:
+        return _tela_pesos(request, db, novos, e.mensagem, e.status)
+    return _redir("/pesos", msg="Pesos salvos. As próximas propostas já usam estes valores."
+                  if mudou else "Os pesos já estavam com estes valores.")
 
 
 # ---------- auditoria ----------

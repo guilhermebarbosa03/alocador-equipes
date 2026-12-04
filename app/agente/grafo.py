@@ -14,9 +14,9 @@ que pausam o grafo com interrupt() até o gestor escolher um botão.
 
 from __future__ import annotations
 
+import atexit
 import logging
 from collections import Counter
-import sqlite3
 import threading
 import uuid
 from dataclasses import dataclass
@@ -29,11 +29,10 @@ from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 
-from .. import config, parsing, schemas
+from .. import config, embeddings, parsing, rag, schemas
 from ..provedores import explicar_erro
 from .. import services as sv
 from ..allocation import contrato_por_codigo, disponiveis, norm, propor
-from ..contratos import buscar_clausulas
 from ..db import SessionLocal
 from ..models import Alocacao
 from ..relogio import agora as agora_local
@@ -170,7 +169,10 @@ def construir_grafo(interpretador: Interpretador, checkpointer=None, agora: Call
             texto += f"\nExigências para a equipe: {', '.join(regras) or 'nenhuma cadastrada'}"
             if c.observacoes:
                 texto += f"\nObservações: {c.observacoes}"
-            trechos = buscar_clausulas(c.texto, a.pergunta)
+            try:
+                trechos = rag.buscar(db, c, a.pergunta)
+            except embeddings.ModeloIndisponivel:  # o motivo já foi para o log ao tentar carregar o modelo
+                return texto + "\n\nA busca nas cláusulas está indisponível agora. Confira o texto completo no painel."
             if trechos:
                 texto += "\n\nTrechos do contrato sobre isso:\n" + "\n".join(f"« {t} »" for t in trechos)
             elif c.texto:
@@ -706,17 +708,30 @@ class Agente:
         return houve
 
 
+def _checkpointer_postgres():
+    """Guarda as conversas e aprovações pendentes no Postgres, para sobreviverem a reinícios do bot."""
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+    from sqlalchemy import make_url
+
+    conninfo = make_url(config.DATABASE_URL).set(drivername="postgresql").render_as_string(hide_password=False)
+    # check: descarta conexões que caíram quando o Postgres reinicia
+    pool = ConnectionPool(
+        conninfo, min_size=1, max_size=4, open=True, check=ConnectionPool.check_connection,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+    )
+    atexit.register(pool.close)
+    checkpointer = PostgresSaver(pool)
+    checkpointer.setup()  # cria as tabelas checkpoint_* na primeira vez
+    return checkpointer
+
+
 def criar_agente(interpretador: Interpretador | None = None, checkpointer=None) -> Agente:
     if interpretador is None:
         from .llm import criar_interpretador
 
         interpretador = criar_interpretador()
     if checkpointer is None:
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
-        # SqliteSaver protege a conexão com uma trava própria; WAL deixa leituras e escritas convivendo
-        conn = sqlite3.connect(config.AGENTE_DB, check_same_thread=False, timeout=10)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        checkpointer = SqliteSaver(conn)
+        checkpointer = _checkpointer_postgres()
     return Agente(construir_grafo(interpretador, checkpointer))

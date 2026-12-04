@@ -3,11 +3,11 @@
 from datetime import date, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app import contratos, schemas
+from app import contratos, embeddings, rag, schemas
 from app import services as sv
-from app.models import Auditoria, Notificacao
+from app.models import Auditoria, Notificacao, TrechoContrato
 
 from .conftest import em, nova_tarefa, novo_func
 
@@ -147,17 +147,80 @@ def test_resumo_semanal_uma_vez_por_semana(db, monkeypatch):
     assert sv.resumo_semanal_devido(db)
 
 
-def test_busca_de_clausulas():
-    texto = (
-        "CLÁUSULA 1 – OBJETO\nManutenção das subestações.\n\n"
-        "CLÁUSULA 5 – SEGURANÇA\nÉ obrigatório o uso de EPI: capacete e luvas isolantes.\n\n"
-        "CLÁUSULA 8 – PENALIDADES\nAtraso no atendimento gera multa de 2% do valor mensal."
-    )
-    assert len(contratos.clausulas(texto)) == 3
-    [trecho] = contratos.buscar_clausulas(texto, "qual a multa por atraso?", k=1)
-    assert "multa de 2%" in trecho
-    assert "EPI" in contratos.buscar_clausulas(texto, "que EPI o contrato exige?", k=1)[0]
-    assert contratos.buscar_clausulas(texto, "o que é isso?") == []
+CONTRATO = (
+    "CONTRATO DE PRESTAÇÃO DE SERVIÇOS\nEnergia Norte S.A. e a CONTRATADA.\n\n"
+    "CLÁUSULA 1 – OBJETO\nManutenção preventiva e corretiva das subestações.\n\n"
+    "CLÁUSULA 5 – SEGURANÇA\n5.1 É obrigatório o uso de EPI: capacete e luvas isolantes.\n"
+    "5.2 Toda a equipe deve ter NR10 válida.\n\n"
+    "CLÁUSULA 8 – PENALIDADES\nAtraso no atendimento gera multa de 2% do valor mensal."
+)
+
+
+def test_divisao_segue_as_clausulas():
+    trechos = contratos.dividir(CONTRATO)
+    assert [t.titulo for t in trechos] == [
+        None, "CLÁUSULA 1 – OBJETO", "CLÁUSULA 5 – SEGURANÇA", "CLÁUSULA 8 – PENALIDADES"]
+    seguranca = trechos[2]
+    assert "5.1" in seguranca.texto and "5.2" in seguranca.texto  # itens ficam com a cláusula
+    assert contratos.dividir("") == [] and contratos.dividir(None) == []
+
+
+def test_clausula_longa_vira_partes_com_sobreposicao():
+    frases = [f"Item {i} trata do prazo de atendimento emergencial na subestação {i}." for i in range(80)]
+    trechos = contratos.dividir("CLÁUSULA 9 – PRAZOS\n" + " ".join(frases))
+    assert len(trechos) > 3
+    assert all(len(t.texto) <= contratos.TAMANHO_TRECHO for t in trechos)
+    assert all(t.titulo == "CLÁUSULA 9 – PRAZOS" for t in trechos)
+    assert all(t.completo.startswith("CLÁUSULA 9 – PRAZOS") for t in trechos)  # a parte do meio leva o cabeçalho
+    for anterior, seguinte in zip(trechos, trechos[1:]):
+        assert seguinte.texto.split(". ")[0] in anterior.texto  # começa repetindo o fim da anterior
+    juntos = " ".join(t.texto for t in trechos)
+    assert all(f in juntos for f in frases)  # nada se perde
+
+
+def test_busca_de_clausulas_indexa_e_reindexa(db):
+    c = sv.salvar_contrato(db, schemas.ContratoIn(codigo="CT-1", texto=CONTRATO))
+    assert not rag.atualizado(db, c)
+    [trecho] = rag.buscar(db, c, "qual a multa por atraso?", k=1)
+    assert trecho.startswith("CLÁUSULA 8 – PENALIDADES") and "multa de 2%" in trecho
+    assert rag.atualizado(db, c)
+    assert db.scalar(select(func.count()).select_from(TrechoContrato)) == 4
+
+    dados = schemas.ContratoIn(codigo="CT-1", texto=CONTRATO.replace("2%", "5%"))
+    sv.salvar_contrato(db, dados, c)
+    assert not rag.atualizado(db, c)
+    assert rag.indexar_pendentes() == ["CT-1"]
+    assert "multa de 5%" in rag.buscar(db, c, "multa por atraso", k=1)[0]
+    assert rag.indexar_pendentes() == []
+
+    sv.remover_contrato(db, c)
+    assert db.scalar(select(func.count()).select_from(TrechoContrato)) == 0
+
+
+def test_busca_sem_texto_ou_sem_modelo(db, monkeypatch):
+    vazio = sv.salvar_contrato(db, schemas.ContratoIn(codigo="CT-2"))
+    assert rag.buscar(db, vazio, "multa") == [] and rag.atualizado(db, vazio)
+    c = sv.salvar_contrato(db, schemas.ContratoIn(codigo="CT-3", texto=CONTRATO))
+
+    def sem_modelo():
+        raise embeddings.ModeloIndisponivel("sem rede")
+
+    monkeypatch.setattr(embeddings, "carregar", sem_modelo)
+    with pytest.raises(embeddings.ModeloIndisponivel):
+        rag.buscar(db, c, "multa")
+
+
+@pytest.mark.modelo_real
+def test_busca_semantica_com_bge_m3(db):
+    try:
+        embeddings.carregar()
+    except embeddings.ModeloIndisponivel:
+        pytest.skip("bge-m3 não baixado (python -m app.embeddings)")
+    c = sv.salvar_contrato(db, schemas.ContratoIn(codigo="CT-1", texto=CONTRATO))
+    # sem nenhuma palavra em comum com a cláusula: só a busca semântica acha
+    assert "capacete" in rag.buscar(db, c, "precisa de equipamento de proteção na cabeça?", k=1)[0]
+    assert "multa de 2%" in rag.buscar(db, c, "quanto pagamos se chegarmos tarde?", k=1)[0]
+    assert rag.buscar(db, c, "qual a receita de bolo de cenoura?") == []
 
 
 def test_extrair_regras_com_modelo_falso():

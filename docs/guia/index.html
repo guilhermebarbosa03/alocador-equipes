@@ -358,8 +358,8 @@ footer.fim { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--li
     <div><dt>Quem usa</dt><dd>Gestores (painel, API, Telegram) e equipe de campo (Telegram)</dd></div>
     <div><dt>Base</dt><dd>Python 3.12 · FastAPI · SQLAlchemy · Jinja</dd></div>
     <div><dt>IA</dt><dd>LangGraph com o modelo escolhido no <code>.env</code> (Gemini por padrão; Claude, OpenAI ou Ollama), só para interpretar pedidos</dd></div>
-    <div><dt>Banco</dt><dd>SQLite no computador ou PostgreSQL 16 no Docker</dd></div>
-    <div><dt>Testes</dt><dd>115 com pytest, com a IA simulada</dd></div>
+    <div><dt>Banco</dt><dd>PostgreSQL 16 no Docker</dd></div>
+    <div><dt>Testes</dt><dd>116 com pytest, com a IA simulada</dd></div>
   </dl>
 </header>
 
@@ -383,46 +383,50 @@ footer.fim { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--li
 <!-- ======================================================= 2 -->
 <section id="rodar" class="prose">
   <h2 class="cap"><span class="n">2</span>Instalar e rodar</h2>
-  <p>Dá para rodar no computador, com SQLite, ou com Docker, que sobe Postgres, painel e bot juntos.</p>
+  <p>O sistema roda com Docker, que sobe Postgres, painel e bot juntos. Para desenvolver, a venv executa o código Python na máquina e usa o mesmo Postgres.</p>
 
-  <h3>No computador (SQLite)</h3>
+  <h3>Com Docker</h3>
   <ol class="passos">
-    <li><div>Crie o ambiente virtual e instale as dependências.
-      <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt</code></pre></div></div></li>
+    <li><div>Copie <code>.env.example</code> para <code>.env</code> e defina pelo menos <code>POSTGRES_PASSWORD</code> e <code>SECRET_KEY</code>.
+      <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>Copy-Item .env.example .env</code></pre></div></div></li>
+    <li><div>Suba os três serviços: <code>db</code>, <code>app</code> (painel e API na porta 8000) e <code>bot</code>.
+      <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>docker compose up -d --build</code></pre></div></div></li>
     <li><div>Crie os dados de exemplo: 10 funcionários, 2 contratos e 3 tarefas na semana seguinte. Só roda com o banco vazio; <code>--reset</code> apaga tudo e recria.
-      <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>.venv\Scripts\python -m scripts.seed</code></pre></div></div></li>
-    <li><div>Suba o painel e a API. Abra <code>http://localhost:8000</code> (painel) e <code>http://localhost:8000/docs</code> (API).
-      <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>.venv\Scripts\python -m uvicorn app.main:app --reload</code></pre></div></div></li>
-    <li><div>Opcional: configure o bot (seção 5), confira o <code>.env</code> e suba o bot num segundo terminal. Painel e bot podem usar o mesmo <code>alocacao.db</code> ao mesmo tempo.
-      <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>.venv\Scripts\python -m scripts.verificar
-.venv\Scripts\python -m app.bot</code></pre></div></div></li>
+      <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>docker compose exec app python -m scripts.seed</code></pre></div></div></li>
+    <li><div>Abra <code>http://localhost:8000</code> (painel) e <code>http://localhost:8000/docs</code> (API). Para usar o bot, configure-o (seção 5) e confira o <code>.env</code>.
+      <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>docker compose exec bot python -m scripts.verificar</code></pre></div></div></li>
   </ol>
 
-  <h3>Com Docker (Postgres + pgvector)</h3>
-  <p>Defina pelo menos <code>POSTGRES_PASSWORD</code> e <code>SECRET_KEY</code> num arquivo <code>.env</code>. O <code>docker compose</code> sobe três serviços: <code>db</code>, <code>app</code> (painel e API na porta 8000) e <code>bot</code>.</p>
-  <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>docker compose up -d --build
-docker compose exec app python -m scripts.seed</code></pre></div>
+  <h3>Desenvolver com venv</h3>
+  <p>A venv roda o código direto na máquina, com recarga automática, conectada ao Postgres do Docker pela porta <code>5433</code>. Pare o painel e o bot dos containers para liberar a porta 8000 e o token do Telegram.</p>
+  <div class="code"><div class="rot">PowerShell<button class="copy" type="button">Copiar</button></div><pre><code>docker compose stop app bot
+docker compose up -d db
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m uvicorn app.main:app --reload</code></pre></div>
+  <p>O bot roda num segundo terminal com <code>.venv\Scripts\python -m app.bot</code>.</p>
 
   <h3>Outros comandos úteis</h3>
   <div class="tabela compacta"><table>
     <thead><tr><th>Comando</th><th>Para que serve</th></tr></thead>
     <tbody>
-      <tr><td><code>.venv\Scripts\python -m pytest -q</code></td><td>Roda os 115 testes. Usam banco em memória e um "modelo falso" no lugar da IA.</td></tr>
-      <tr><td><code>.venv\Scripts\python -m app.agente.cli</code></td><td>Conversa com o agente no terminal, sem Telegram.</td></tr>
-      <tr><td><code>.venv\Scripts\python -m scripts.verificar</code></td><td>Mostra o provedor de IA em uso e confere a chave dele (com uma chamada de teste), o modelo, o token do Telegram e a lista de gestores, sem mostrar segredos.</td></tr>
-      <tr><td><code>.venv\Scripts\python -m scripts.seed --reset</code></td><td>Apaga o banco e recria os dados de exemplo.</td></tr>
+      <tr><td><code>docker compose run --rm -v ./tests:/srv/tests app python -m pytest -q -p no:cacheprovider</code></td><td>Roda os 123 testes no banco <code>alocacao_teste</code>, separado dos dados do sistema, com um "modelo falso" no lugar da IA.</td></tr>
+      <tr><td><code>.venv\Scripts\python -m pytest -q</code></td><td>Roda os mesmos testes pela venv, com o <code>db</code> do Docker ligado.</td></tr>
+      <tr><td><code>docker compose exec bot python -m app.agente.cli</code></td><td>Conversa com o agente no terminal, sem Telegram.</td></tr>
+      <tr><td><code>docker compose exec bot python -m scripts.verificar</code></td><td>Mostra o provedor de IA em uso e confere a chave dele (com uma chamada de teste), o modelo, o token do Telegram e a lista de gestores, sem mostrar segredos.</td></tr>
+      <tr><td><code>docker compose exec app python -m scripts.seed --reset</code></td><td>Apaga o banco e recria os dados de exemplo.</td></tr>
     </tbody>
   </table></div>
 
   <h3>Variáveis do <code>.env</code></h3>
-  <p>Copie <code>.env.example</code> para <code>.env</code>. Nada é obrigatório para o painel funcionar no próprio computador.</p>
+  <p>Copie <code>.env.example</code> para <code>.env</code>. <code>POSTGRES_PASSWORD</code> é obrigatória.</p>
   <div class="tabela compacta"><table>
     <thead><tr><th>Variável</th><th>Padrão</th><th>O que faz</th></tr></thead>
     <tbody>
       <tr class="grupo"><td colspan="3">Banco e fuso</td></tr>
-      <tr><td><code>DATABASE_URL</code></td><td><code>sqlite:///./alocacao.db</code></td><td>Banco principal. No Docker aponta para o Postgres.</td></tr>
-      <tr><td><code>POSTGRES_PASSWORD</code></td><td>—</td><td>Senha do Postgres no Docker.</td></tr>
+      <tr><td><code>POSTGRES_PASSWORD</code></td><td>obrigatória</td><td>Senha do Postgres, usada pelo Docker e pela venv.</td></tr>
+      <tr><td><code>POSTGRES_PORT</code></td><td><code>5433</code></td><td>Porta do banco neste computador, usada pela venv e pelos testes.</td></tr>
+      <tr><td><code>DATABASE_URL</code></td><td>montada com <code>POSTGRES_*</code></td><td>Conexão completa, para usar outro servidor Postgres.</td></tr>
       <tr><td><code>APP_TIMEZONE</code></td><td><code>America/Sao_Paulo</code></td><td>Fuso do negócio. "Hoje" e "amanhã" seguem esse fuso mesmo num servidor em UTC.</td></tr>
       <tr class="grupo"><td colspan="3">Segurança</td></tr>
       <tr><td><code>PAINEL_SENHA</code></td><td>vazio</td><td>Com valor, o painel pede login (sessão de 7 dias).</td></tr>
@@ -440,7 +444,7 @@ docker compose exec app python -m scripts.seed</code></pre></div>
       <tr><td><code>TELEGRAM_USUARIOS_PERMITIDOS</code></td><td>vazio</td><td>Gestores, separados por vírgula. Prefira o ID numérico (mande <code>/id</code> ao bot).</td></tr>
       <tr><td><code>AVISOS_EQUIPE</code></td><td><code>1</code></td><td>Avisa a equipe quando é escalada, removida ou a tarefa muda de horário.</td></tr>
       <tr><td><code>RESUMO_SEMANAL</code></td><td><code>1</code></td><td>Resumo de certificações vencendo para os gestores, às segundas a partir das 08h.</td></tr>
-      <tr><td><code>AGENTE_DB</code></td><td><code>./agente.db</code></td><td>Onde o agente guarda conversas e aprovações pendentes.</td></tr>
+      <tr><td><code>MODELOS_DIR</code></td><td><code>.modelos</code></td><td>Pasta do modelo de busca nos contratos (bge-m3, ~2,2 GB). No Docker, o modelo já vem na imagem.</td></tr>
       <tr class="grupo"><td colspan="3">Regras de agenda</td></tr>
       <tr><td><code>DESCANSO_MIN_HORAS</code></td><td><code>11</code></td><td>Descanso mínimo entre jornadas (CLT art. 66). <code>0</code> desliga.</td></tr>
       <tr><td><code>DESLOCAMENTO_MIN_MINUTOS</code></td><td><code>60</code></td><td>Intervalo mínimo entre dois serviços de campo em cidades diferentes. <code>0</code> desliga.</td></tr>
@@ -465,7 +469,9 @@ docker compose exec app python -m scripts.seed</code></pre></div>
       <tr><td class="k">Indisponibilidade</td><td>Ausência registrada: férias, atestado, treinamento, folga.</td><td><code>Indisponibilidade</code></td></tr>
       <tr><td class="k">Pedido de ausência</td><td>Ausência que o próprio funcionário informou no bot. Vira indisponibilidade quando um gestor aprova.</td><td><code>SolicitacaoAusencia</code></td></tr>
       <tr><td class="k">Contrato</td><td>Código (ex.: <code>CT-2026-014</code>) com certificações obrigatórias, experiência mínima, exigência de técnico de segurança e o texto das cláusulas.</td><td><code>Contrato</code></td></tr>
+      <tr><td class="k">Trecho de contrato</td><td>Parte do texto do contrato com o vetor dela, usada na busca do bot. Refeito quando o texto muda.</td><td><code>TrechoContrato</code></td></tr>
       <tr><td class="k">Aviso</td><td>Mensagem na caixa de saída do bot para um funcionário: escalado, removido ou remarcado.</td><td><code>Notificacao</code></td></tr>
+      <tr><td class="k">Pesos da pontuação</td><td>Valor de cada critério do score, definido no painel e válido para todo o sistema.</td><td><code>PesosPontuacao</code></td></tr>
       <tr><td class="k">Auditoria</td><td>Quem fez o quê e quando. Guarda o motivo das alocações forçadas.</td><td><code>Auditoria</code></td></tr>
     </tbody>
   </table></div>
@@ -728,6 +734,7 @@ docker compose exec app python -m scripts.seed</code></pre></div>
       <tr><td><code>/semana</code></td><td>Funcionários × dias, com horas da carga semanal</td></tr>
       <tr><td><code>/funcionarios/{id}</code></td><td>Agenda, ausências, cadastro e link <code>.ics</code></td></tr>
       <tr><td><code>/contratos</code></td><td>Exigências por contrato, cláusulas e extração com IA</td></tr>
+      <tr><td><code>/pesos</code></td><td>Peso de cada critério da pontuação, com soma 100 e opção de restaurar o padrão</td></tr>
       <tr><td><code>/auditoria</code></td><td>Registro de ações, com filtro por tipo</td></tr>
     </tbody>
   </table></div>
@@ -847,7 +854,7 @@ Trechos do contrato sobre isso:
           <li>A escolha de substituto da aba anterior ainda esperava resposta. Uma mensagem nova descarta o pedido pendente e avisa.</li>
           <li>Consultas respondem na hora, sem botão de confirmação.</li>
           <li>"Livre" quer dizer: sem ausência, sem tarefa no mesmo horário e com horas sobrando no dia e na semana.</li>
-          <li>O modelo identificou o contrato e o assunto. O trecho foi encontrado por busca de palavras no texto cadastrado.</li>
+          <li>O modelo identificou o contrato e o assunto. O trecho foi encontrado por busca semântica no texto cadastrado.</li>
         </ul>
       </div>
     </div>
@@ -1008,7 +1015,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
   <p>Painel, API e bot são três entradas para o mesmo núcleo: leem o pedido, chamam <code>services.py</code> e mostram o resultado. As regras de negócio ficam em <code>services.py</code>; as de alocação, em <code>allocation.py</code>, que não depende de web, Telegram nem IA.</p>
   <figure>
     <div class="diagrama">
-      <svg class="dg" viewBox="0 0 1040 580" role="img" aria-label="Arquitetura: painel e API rodam num processo uvicorn; bot e agente rodam em outro processo. Os dois importam services.py e allocation.py e gravam no mesmo banco. O bot fala com os servidores do Telegram por long polling; o agente faz uma chamada ao modelo de IA por mensagem e guarda as conversas em agente.db.">
+      <svg class="dg" viewBox="0 0 1040 580" role="img" aria-label="Arquitetura: painel e API rodam num processo uvicorn; bot e agente rodam em outro processo. Os dois importam services.py e allocation.py e gravam no mesmo banco. O bot fala com os servidores do Telegram por long polling; o agente faz uma chamada ao modelo de IA por mensagem e guarda as conversas no Postgres.">
         <defs>
           <marker id="ar-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
         </defs>
@@ -1047,7 +1054,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
         <text x="805" y="265" text-anchor="middle" class="s">LangGraph · grafo.py</text>
         <text x="476" y="323" class="s">Processo 2 · python -m app.bot</text>
         <rect class="box" x="940" y="228" width="90" height="46" rx="8"/>
-        <text x="985" y="248" text-anchor="middle" class="t" style="font-size:13px">agente.db</text>
+        <text x="985" y="248" text-anchor="middle" class="t" style="font-size:13px">Postgres</text>
         <text x="985" y="264" text-anchor="middle" class="s">conversas</text>
 
         <!-- setas de cima -->
@@ -1076,7 +1083,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
         <text x="538" y="484" class="lbl">SQLAlchemy</text>
         <rect class="box" x="330" y="505" width="400" height="62" rx="10"/>
         <text x="530" y="531" text-anchor="middle" class="t">Banco principal</text>
-        <text x="530" y="551" text-anchor="middle" class="s">SQLite (alocacao.db, modo WAL) ou PostgreSQL 16</text>
+        <text x="530" y="551" text-anchor="middle" class="s">PostgreSQL 16 + pgvector</text>
       </svg>
     </div>
     <figcaption><b>Dois processos, um núcleo, um banco.</b> O painel e o bot não conversam entre si: os dois importam o mesmo código de regras e gravam no mesmo banco. Quando o painel confirma alguém, ele só grava um aviso na tabela de notificações; o bot lê essa tabela a cada 15 segundos e manda a mensagem. O bot usa long polling, então não precisa de domínio, IP público nem porta aberta.</figcaption>
@@ -1091,7 +1098,9 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
       <tr><td><code>app/services.py</code></td><td>Regras de negócio: criar, propor, confirmar, substituir, editar, remarcar, encerrar, auditar, avisar, pedidos de ausência, grade da semana.</td></tr>
       <tr><td><code>app/models.py</code></td><td>Tabelas (SQLAlchemy).</td></tr>
       <tr><td><code>app/schemas.py</code></td><td>Entrada e saída validadas (Pydantic), inclusive a conversão de datas com fuso.</td></tr>
-      <tr><td><code>app/contratos.py</code></td><td>Busca de cláusulas e extração de exigências com IA.</td></tr>
+      <tr><td><code>app/contratos.py</code></td><td>Divisão do texto em trechos e extração de exigências com IA.</td></tr>
+      <tr><td><code>app/rag.py</code></td><td>Indexação dos trechos no pgvector e busca semântica.</td></tr>
+      <tr><td><code>app/embeddings.py</code></td><td>Modelo de embeddings local (bge-m3).</td></tr>
       <tr class="grupo"><td colspan="2">Entradas</td></tr>
       <tr><td><code>app/main.py</code></td><td>Aplicação FastAPI, middleware de login e CSRF, tratamento de erros, <code>/saude</code>.</td></tr>
       <tr><td><code>app/web.py</code> + <code>app/templates/</code></td><td>Painel web (Jinja).</td></tr>
@@ -1107,7 +1116,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
       <tr><td><code>app/agente/cli.py</code></td><td>Conversa no terminal.</td></tr>
       <tr class="grupo"><td colspan="2">Apoio</td></tr>
       <tr><td><code>app/config.py</code></td><td>Lê o ambiente e o <code>.env</code>.</td></tr>
-      <tr><td><code>app/db.py</code></td><td>Conexão, ajustes do SQLite e criação das tabelas.</td></tr>
+      <tr><td><code>app/db.py</code></td><td>Conexão com o Postgres e criação das tabelas.</td></tr>
       <tr><td><code>app/relogio.py</code></td><td>"Agora" e "hoje" no fuso do negócio.</td></tr>
       <tr><td><code>app/seguranca.py</code></td><td>Cookies assinados, senha e tokens de calendário.</td></tr>
       <tr><td><code>app/texto.py</code>, <code>app/parsing.py</code></td><td>Comparação de nomes sem acento, cidades, formatação de períodos e leitura de listas digitadas.</td></tr>
@@ -1134,7 +1143,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
   </div>
 
   <h3>2. Pontuação</h3>
-  <p>Cada critério vira um número entre 0 e 1, multiplicado pelo seu peso. A soma dos pesos é 100.</p>
+  <p>Cada critério vira um número entre 0 e 1, multiplicado pelo seu peso. A soma dos pesos é 100. Os valores abaixo são o padrão, e a tela <code>/pesos</code> do painel permite ajustá-los. A mudança fica salva no banco, entra na auditoria e vale para as próximas propostas no painel, na API e no bot. Alocações já gravadas mantêm a nota que receberam.</p>
   <div class="pesos" role="img" aria-label="Pesos da pontuação: aderência 40, folga de carga 25, desejáveis 15, experiência 15, proximidade 5">
     <span class="s1" style="flex:40" data-tip="Aderência às especialidades exigidas · 40 pontos"></span>
     <span class="s2" style="flex:25" data-tip="Folga de carga na semana · 25 pontos"></span>
@@ -1150,7 +1159,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
     <span><i class="s5"></i>Proximidade · 5</span>
   </div>
   <div class="tabela compacta"><table>
-    <thead><tr><th>Critério</th><th class="num">Peso</th><th>Como vira número</th></tr></thead>
+    <thead><tr><th>Critério</th><th class="num">Peso padrão</th><th>Como vira número</th></tr></thead>
     <tbody>
       <tr><td class="k">Aderência</td><td class="num">40</td><td>Média de nível ÷ 5 nas especialidades exigidas. Sem exigência, 0,5.</td></tr>
       <tr><td class="k">Folga de carga</td><td class="num">25</td><td>1 − ocupação da semana já contando esta tarefa. Espalha o trabalho pela equipe.</td></tr>
@@ -1163,7 +1172,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
   <div class="ranking">
     <div class="cab">
       <h4>Exemplo real: 2× técnico, Elétrica ≥ 3, NR10, desejável Subestações</h4>
-      <span class="small muted">campo em Belo Horizonte/MG · qui 03/12/2026, 08:00–17:00</span>
+      <span class="small muted">campo em Belo Horizonte/MG · qui 03/12/2026, 08:00–17:00 · pesos padrão</span>
     </div>
     <div class="linha-r"><div class="nome">Fernanda Costa <small><span class="tag ok">escolhida</span></small></div>
       <div class="trilho"><div class="pilha" style="width:92.5%"><span class="s1" style="flex:40" data-tip="Fernanda · aderência 40,0 de 40 (Elétrica nv5)"></span><span class="s2" style="flex:20.5" data-tip="Fernanda · folga 20,5 de 25 (semana 18% ocupada)"></span><span class="s3" style="flex:12" data-tip="Fernanda · desejáveis 12,0 de 15 (Subestações nv4)"></span><span class="s4" style="flex:15" data-tip="Fernanda · experiência 15,0 de 15 (11 anos)"></span><span class="s5" style="flex:5" data-tip="Fernanda · proximidade 5 de 5 (base em Belo Horizonte)"></span></div></div>
@@ -1482,7 +1491,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
         <text x="570" y="511" text-anchor="middle" class="lbl">aviso com Ciente / Tive um imprevisto</text>
       </svg>
     </div>
-    <figcaption><b>Do pedido no Telegram ao aviso para o técnico.</b> Só os passos 3 e 4 envolvem a IA. Entre os passos 6 e 8, o estado da conversa fica salvo em <code>agente.db</code>: se o bot reiniciar, o botão continua funcionando.</figcaption>
+    <figcaption><b>Do pedido no Telegram ao aviso para o técnico.</b> Só os passos 3 e 4 envolvem a IA. Entre os passos 6 e 8, o estado da conversa fica salvo no Postgres: se o bot reiniciar, o botão continua funcionando.</figcaption>
   </figure>
   <ol class="passos small">
     <li><div>O gestor manda a mensagem. O bot confere se a pessoa é gestor ou funcionário com ID cadastrado.</div></li>
@@ -1500,7 +1509,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
 
   <h3>Estado, conversas e erros</h3>
   <ul>
-    <li><strong>Estado persistente.</strong> O LangGraph salva cada passo em <code>agente.db</code> (SqliteSaver, modo WAL). O histórico guardado é limitado a 20 mensagens.</li>
+    <li><strong>Estado persistente.</strong> O LangGraph salva cada passo nas tabelas <code>checkpoint_*</code> do Postgres (PostgresSaver). O histórico guardado é limitado a 20 mensagens.</li>
     <li><strong>Conversas separadas.</strong> Em conversa privada a chave é o chat; em grupo é chat + pessoa.</li>
     <li><strong>Erros traduzidos.</strong> Falhas do modelo viram mensagens claras que citam o provedor e a variável do <code>.env</code> a corrigir: conta sem crédito (402 no Gemini pré-pago, saldo do Claude, <code>insufficient_quota</code> da OpenAI), limite de uso (429), provedor sobrecarregado, chave recusada, modelo não encontrado, Ollama fechado.</li>
     <li><strong>Textos em código.</strong> As respostas são montadas em <code>formatar.py</code> com os dados do banco, sem chamar o modelo.</li>
@@ -1574,10 +1583,17 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
   <div class="grid3">
     <div class="item"><h4>Regras aplicadas pelo motor</h4><p>Antes de avaliar, cada vaga recebe as certificações do contrato e a maior experiência mínima entre a da vaga e a do contrato (<code>efetivo</code>). O motivo de rejeição diz "exigência do contrato CT-…".</p></div>
     <div class="item"><h4>Aviso de técnico de segurança</h4><p>Se o contrato exige técnico de segurança e a tarefa não tem essa vaga, o painel e o bot avisam.</p></div>
-    <div class="item"><h4>Perguntas sobre cláusulas</h4><p>O texto fica no cadastro. O bot quebra em cláusulas e devolve as 3 mais ligadas à pergunta, na ordem do contrato.</p></div>
+    <div class="item"><h4>Perguntas sobre cláusulas</h4><p>O texto fica no cadastro. O bot divide em trechos, guarda um vetor de cada um e cita até 3 trechos ligados à pergunta, na ordem do contrato.</p></div>
   </div>
-  <h3>A busca de cláusulas</h3>
-  <p>A busca é por palavras, com uma versão simplificada do BM25: palavras raras no contrato valem mais que palavras comuns, e cláusulas curtas não são prejudicadas. Palavras vazias como "de", "qual", "contrato" e "diz" são ignoradas, e acentos não importam. Roda em SQLite ou Postgres, sem chamar o modelo de IA.</p>
+  <h3>A busca de cláusulas (RAG)</h3>
+  <p>A busca é semântica: compara o sentido da pergunta com o de cada trecho. "Precisa de proteção na cabeça?" encontra a cláusula que fala em capacete, e "quanto pagamos se chegarmos tarde?" encontra a de multa por atraso.</p>
+  <ol class="passos">
+    <li><div><strong>Divisão em trechos.</strong> O texto é cortado seguindo a estrutura do contrato. Cada cláusula (<code>CLÁUSULA 5</code>, <code>IV –</code>, <code>3.</code>) é um assunto, e os itens dela (<code>5.1</code>, <code>a)</code>, <code>§ 1º</code>) ficam juntos em trechos de até 1.200 caracteres. Todo trecho leva o cabeçalho da cláusula. Uma cláusula longa vira várias partes, cortadas em fim de frase, e cada parte começa repetindo até 200 caracteres do fim da anterior.</div></li>
+    <li><div><strong>Vetores.</strong> Cada trecho vira um vetor de 1024 números com o modelo <strong>BAAI/bge-m3</strong>, que roda no próprio servidor. É o mesmo modelo para qualquer provedor de IA escolhido em <code>LLM_PROVIDER</code>.</div></li>
+    <li><div><strong>Armazenamento.</strong> Trechos e vetores ficam no Postgres, na tabela <code>contrato_trechos</code>, com a extensão pgvector.</div></li>
+    <li><div><strong>Resposta.</strong> A pergunta também vira vetor. O bot cita até 3 trechos do contrato com similaridade de cosseno a partir de 0,45 e próximos do melhor trecho encontrado.</div></li>
+  </ol>
+  <p>O bot mantém o índice em dia. A cada minuto ele indexa os contratos com texto novo ou editado no painel, e uma pergunta que chega antes disso indexa o contrato na hora. Se o modelo estiver indisponível, o bot mostra as exigências cadastradas e indica o texto completo no painel.</p>
   <h3>Extração de exigências com IA</h3>
   <p>Na página do contrato, o botão "Extrair exigências do texto com IA" manda o texto ao modelo de IA uma vez, pedindo uma resposta estruturada: cliente, certificações obrigatórias, experiência mínima, se exige técnico de segurança e observações. O que for encontrado é somado ao cadastro. Confira o resultado, porque a extração pode errar.</p>
 </section>
@@ -1608,8 +1624,10 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
   <p>Todas as datas são horário local de <code>APP_TIMEZONE</code> (padrão <code>America/Sao_Paulo</code>) e são guardadas sem fuso. O código usa <code>agora()</code> e <code>hoje()</code> de <code>relogio.py</code> em vez de <code>datetime.now()</code>: num container em UTC, depois das 21h de Brasília o "hoje" do sistema operacional já seria amanhã. Datas com fuso que chegam pela API são convertidas na entrada, para nunca misturar os dois tipos numa comparação.</p>
   <h3>Banco</h3>
   <ul>
-    <li><strong>SQLite</strong> por padrão, com <code>journal_mode=WAL</code>, <code>busy_timeout</code> e chaves estrangeiras ligadas. Painel e bot podem gravar no mesmo arquivo: um espera o outro em vez de falhar com "database is locked".</li>
-    <li><strong>PostgreSQL 16</strong> no Docker, na imagem <code>pgvector/pgvector:pg16</code>.</li>
+    <li><strong>PostgreSQL 16</strong> na imagem <code>pgvector/pgvector:pg16</code>, com os dados no volume <code>pgdata</code>. Painel e bot gravam no mesmo banco ao mesmo tempo.</li>
+    <li>A extensão <code>vector</code> é ativada na criação das tabelas. Com outro servidor Postgres (<code>DATABASE_URL</code>), ele precisa ter o pgvector instalado.</li>
+    <li>As conversas do agente ficam nas tabelas <code>checkpoint_*</code> do mesmo banco, e um único backup cobre tudo.</li>
+    <li>O Postgres aceita conexões só deste computador, na porta <code>5433</code>. Os testes usam o banco separado <code>alocacao_teste</code>.</li>
     <li>As tabelas são criadas na inicialização (<code>create_all</code>). Ajustes de colunas em bancos existentes ficam numa lista em <code>db.py</code>.</li>
     <li>Relacionamentos carregados em lote (<code>selectin</code>, <code>contains_eager</code>) para não fazer uma consulta por linha.</li>
   </ul>
@@ -1618,8 +1636,8 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
     <thead><tr><th>Processo</th><th>Comando</th><th>Depende de</th></tr></thead>
     <tbody>
       <tr><td class="k">Painel + API</td><td><code>uvicorn app.main:app</code></td><td>Banco. Modelo de IA só para extrair contratos.</td></tr>
-      <tr><td class="k">Bot</td><td><code>python -m app.bot</code></td><td>Banco, modelo de IA, Telegram. Não depende do painel.</td></tr>
-      <tr><td class="k">Banco (Docker)</td><td><code>pgvector/pgvector:pg16</code></td><td>Volume <code>pgdata</code>. O bot guarda <code>agente.db</code> no volume <code>agente</code>.</td></tr>
+      <tr><td class="k">Bot</td><td><code>python -m app.bot</code></td><td>Banco, modelo de IA, Telegram e o modelo de busca nos contratos (cerca de 2,5 GB de memória). Não depende do painel.</td></tr>
+      <tr><td class="k">Banco (Docker)</td><td><code>pgvector/pgvector:pg16</code></td><td>Volume <code>pgdata</code>, com os dados do sistema e as conversas do bot.</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -1636,24 +1654,28 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
       <tr><td class="k">Uvicorn</td><td>0.34.0</td><td>Servidor web</td></tr>
       <tr><td class="k">Jinja2</td><td>3.1.5</td><td>HTML do painel, gerado no servidor</td></tr>
       <tr><td class="k">Pydantic</td><td>2.14.3</td><td>Schemas da API e intenções do agente</td></tr>
-      <tr><td class="k">SQLAlchemy</td><td>2.0.36</td><td>Tabelas e consultas; o mesmo código em SQLite e Postgres</td></tr>
-      <tr><td class="k">SQLite / PostgreSQL</td><td>— / 16 + pgvector</td><td>Banco local / banco no Docker</td></tr>
+      <tr><td class="k">SQLAlchemy</td><td>2.0.36</td><td>Tabelas e consultas</td></tr>
+      <tr><td class="k">PostgreSQL</td><td>16 + pgvector</td><td>Banco do sistema, no Docker</td></tr>
       <tr><td class="k">psycopg</td><td>3.2.3</td><td>Driver do Postgres</td></tr>
       <tr class="grupo"><td colspan="3">IA e bot</td></tr>
       <tr><td class="k">LangGraph</td><td>1.2.22</td><td>Grafo do agente e pausas com <code>interrupt()</code></td></tr>
-      <tr><td class="k">langgraph-checkpoint-sqlite</td><td>3.1.3</td><td>Estado das conversas em <code>agente.db</code></td></tr>
+      <tr><td class="k">langgraph-checkpoint-postgres</td><td>3.2.1</td><td>Estado das conversas no Postgres</td></tr>
+      <tr><td class="k">psycopg-pool</td><td>3.3.3</td><td>Conexões do agente com o Postgres</td></tr>
       <tr><td class="k">LangChain Core</td><td>1.8.1</td><td>Mensagens e a interface comum de chat model com ferramentas</td></tr>
       <tr><td class="k">langchain-google-genai · -anthropic · -openai · -ollama</td><td>4.5.0 · 1.7.10 · 1.8.1 · 1.1.0</td><td>Integração de cada provedor de IA, escolhido em <code>LLM_PROVIDER</code></td></tr>
       <tr><td class="k">google-genai</td><td>3.4.0</td><td>Usado por <code>scripts/verificar.py</code></td></tr>
       <tr><td class="k">Google Gemini (padrão)</td><td><code>gemini-3.5-flash-lite</code></td><td>Interpretar pedidos (texto e voz) e extrair regras de contratos. Troca por Claude, OpenAI ou Ollama no <code>.env</code></td></tr>
+      <tr><td class="k">BAAI/bge-m3</td><td>1024 dimensões</td><td>Modelo de embeddings multilíngue da busca nos contratos, rodando no servidor</td></tr>
+      <tr><td class="k">fastembed</td><td>0.9.1</td><td>Roda o bge-m3 em ONNX, sem PyTorch</td></tr>
+      <tr><td class="k">pgvector (Python)</td><td>0.5.1</td><td>Coluna de vetor e distância de cosseno no SQLAlchemy</td></tr>
       <tr><td class="k">python-telegram-bot</td><td>22.8</td><td>Bot por long polling, botões inline, comandos</td></tr>
       <tr class="grupo"><td colspan="3">Apoio</td></tr>
       <tr><td class="k">python-dotenv, tzdata, python-multipart</td><td>—</td><td>Ler o <code>.env</code>, fusos no Windows e em imagens enxutas, formulários</td></tr>
-      <tr><td class="k">pytest + httpx</td><td>8.3.4 / 0.28.1</td><td>115 testes, incluindo o painel e a API</td></tr>
+      <tr><td class="k">pytest + httpx</td><td>8.3.4 / 0.28.1</td><td>127 testes, incluindo o painel e a API</td></tr>
       <tr><td class="k">Docker Compose</td><td>—</td><td>Serviços <code>db</code>, <code>app</code> e <code>bot</code></td></tr>
     </tbody>
   </table></div>
-  <p>Técnicas implementadas à mão, sem biblioteca: fluxo de custo mínimo com SPFA (escolha da equipe), BM25 simplificado (busca de cláusulas), HMAC-SHA256 (cookies e links assinados) e geração de <code>.ics</code>.</p>
+  <p>Técnicas implementadas à mão, sem biblioteca: fluxo de custo mínimo com SPFA (escolha da equipe), divisão de contratos em trechos, HMAC-SHA256 (cookies e links assinados) e geração de <code>.ics</code>.</p>
 </section>
 
 <!-- ======================================================= 15 -->
@@ -1666,7 +1688,8 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
     <div class="decisao"><h4>Um núcleo para três entradas</h4><dl><dt>Decisão</dt><dd>Painel, API e bot chamam as mesmas funções de <code>services.py</code>.</dd><dt>Por quê</dt><dd>Uma regra corrigida vale em todo lugar, e a auditoria registra de onde veio cada ação.</dd><dt>Custo</dt><dd>As entradas não podem ter atalhos próprios.</dd></dl></div>
     <div class="decisao"><h4>Fluxo de custo mínimo</h4><dl><dt>Decisão</dt><dd>Escolha ótima em vez de gulosa.</dd><dt>Por quê</dt><dd>Garante o máximo de vagas preenchidas e, entre essas, a maior soma de pontos.</dd><dt>Custo</dt><dd>Cerca de 60 linhas de algoritmo para manter.</dd></dl></div>
     <div class="decisao"><h4>Contrato ligado pelo código</h4><dl><dt>Decisão</dt><dd>A tarefa guarda o código como texto; as exigências são somadas a toda vaga na hora de avaliar.</dd><dt>Por quê</dt><dd>Um contrato cadastrado depois já vale para tarefas que citavam o código.</dd><dt>Custo</dt><dd>Código digitado errado não liga nada.</dd></dl></div>
-    <div class="decisao"><h4>Busca de cláusulas por palavras</h4><dl><dt>Decisão</dt><dd>BM25 simplificado, sem embeddings.</dd><dt>Por quê</dt><dd>Roda em SQLite e Postgres, sem modelo local e sem cota.</dd><dt>Custo</dt><dd>Não entende sinônimos.</dd></dl></div>
+    <div class="decisao"><h4>Busca semântica com modelo local</h4><dl><dt>Decisão</dt><dd>bge-m3 rodando no servidor, fixo, separado do provedor de IA do agente.</dd><dt>Por quê</dt><dd>Entende sinônimos e paráfrases em português, sem cota nem custo por pergunta, e o texto dos contratos fica no servidor. Trocar de provedor não muda os vetores guardados.</dd><dt>Custo</dt><dd>Imagem Docker cerca de 2,2 GB maior e cerca de 2,5 GB de memória no bot.</dd></dl></div>
+    <div class="decisao"><h4>Vetores no próprio Postgres</h4><dl><dt>Decisão</dt><dd>pgvector, na tabela <code>contrato_trechos</code>, com comparação exata dentro de cada contrato.</dd><dt>Por quê</dt><dd>O banco já roda com pgvector: sem serviço extra, um backup cobre tudo e o trecho some junto com o contrato. Cada busca olha dezenas de trechos, e a comparação exata é rápida e sempre acha os melhores.</dd><dt>Custo</dt><dd>Com milhares de trechos por contrato, valeria um índice HNSW.</dd></dl></div>
     <div class="decisao"><h4>Caixa de saída para avisos</h4><dl><dt>Decisão</dt><dd>Avisos gravados numa tabela junto com a mudança; o bot envia.</dd><dt>Por quê</dt><dd>O painel não precisa do Telegram, e um aviso não se perde numa queda de rede.</dd><dt>Custo</dt><dd>Até cerca de 15 s de atraso, e o bot precisa estar rodando.</dd></dl></div>
     <div class="decisao"><h4>Long polling no Telegram</h4><dl><dt>Decisão</dt><dd>O bot pergunta ao Telegram em vez de receber webhooks.</dd><dt>Por quê</dt><dd>Funciona sem domínio, HTTPS, IP público ou porta aberta.</dd><dt>Custo</dt><dd>Uma conexão sempre aberta com o Telegram.</dd></dl></div>
     <div class="decisao"><h4>HTML gerado no servidor</h4><dl><dt>Decisão</dt><dd>Jinja, quase sem JavaScript.</dd><dt>Por quê</dt><dd>Sem etapa de build, abre em qualquer navegador e imprime bem (a OS).</dd><dt>Custo</dt><dd>Menos interatividade; cada ação recarrega a página.</dd></dl></div>
@@ -1679,7 +1702,7 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
   <ul>
     <li><strong>Login de senha única.</strong> O painel não tem usuários nem permissões; a auditoria registra "painel" como autor das ações feitas nele.</li>
     <li><strong>Sem ferramenta de migração.</strong> Tabelas novas são criadas na inicialização; mudanças em colunas existentes entram na lista de ajustes de <code>db.py</code>.</li>
-    <li><strong>Busca de contratos por palavras.</strong> Não entende sinônimos ("penalidade" × "multa").</li>
+    <li><strong>Busca de contratos só no texto colado.</strong> O texto entra no cadastro do contrato; PDF e imagem precisam ser convertidos em texto antes.</li>
     <li><strong>Avisos dependem do bot rodando</strong> e chegam com até cerca de 15 s de atraso.</li>
     <li><strong>O Gemini do plano gratuito</strong> tem cota e pode usar os dados enviados (dá para trocar de provedor no <code>.env</code>). Sem chave do provedor escolhido, o bot não funciona; o painel e a API seguem normais.</li>
     <li><strong>Voz só com o Gemini.</strong> Com Claude, OpenAI e Ollama, o bot pede a mensagem em texto.</li>
@@ -1690,14 +1713,14 @@ Atinge: #1 Manutenção preventiva – Subestação Norte<div class="teclas linh
 <!-- ======================================================= 17 -->
 <section id="perguntas" class="prose">
   <h2 class="cap"><span class="n">17</span>Perguntas frequentes</h2>
-  <details class="faq"><summary>A IA escolhe quem vai para o serviço?</summary><div><p>Não. O modelo de IA só transforma a frase do gestor numa intenção com campos (o quê, quando, onde, quantas pessoas de cada função). Quem escolhe é o motor em <code>allocation.py</code>, com regras e pontuação fixas, e quem confirma é o gestor.</p></div></details>
+  <details class="faq"><summary>A IA escolhe quem vai para o serviço?</summary><div><p>Não. O modelo de IA só transforma a frase do gestor numa intenção com campos (o quê, quando, onde, quantas pessoas de cada função). Quem escolhe é o motor em <code>allocation.py</code>, com regras e pesos definidos no painel, e quem confirma é o gestor.</p></div></details>
   <details class="faq"><summary>E se a NR de alguém vencer no meio do serviço?</summary><div><p>A certificação precisa valer até o fim da tarefa, não só no início. Se vencer antes, a pessoa é rejeitada com o motivo. O painel avisa com 30 dias de antecedência e o bot manda o resumo toda segunda.</p></div></details>
   <details class="faq"><summary>E se alguém faltar?</summary><div><p>O gestor registra a ausência (ou o próprio funcionário avisa pelo bot). O sistema mostra quais tarefas foram atingidas e sugere até 3 substitutos, já conferidos pelas regras. Ninguém é tirado sem o gestor escolher.</p></div></details>
   <details class="faq"><summary>Dá para passar por cima das regras?</summary><div><p>Dá. "Forçar" confirma mesmo com violação, mas exige um motivo, que fica gravado na alocação e na auditoria. Pelo bot também: ao pedir uma pessoa que viola regras ("coloca a Helena na tarefa 2"), ele lista as violações, oferece "Forçar mesmo assim" e pergunta o motivo antes de gravar.</p></div></details>
-  <details class="faq"><summary>O que acontece se o bot cair no meio de uma aprovação?</summary><div><p>O estado da conversa fica salvo em <code>agente.db</code>. Quando o bot volta, o botão da prévia continua funcionando. Avisos pendentes ficam na tabela de notificações e são enviados quando o bot volta (se tiverem menos de 2 dias).</p></div></details>
+  <details class="faq"><summary>O que acontece se o bot cair no meio de uma aprovação?</summary><div><p>O estado da conversa fica salvo no Postgres. Quando o bot volta, o botão da prévia continua funcionando. Avisos pendentes ficam na tabela de notificações e são enviados quando o bot volta (se tiverem menos de 2 dias).</p></div></details>
   <details class="faq"><summary>Dois gestores no mesmo grupo atrapalham um ao outro?</summary><div><p>Não. Cada pessoa tem a própria conversa com o bot dentro do grupo, e só quem fez o pedido consegue apertar os botões dele.</p></div></details>
-  <details class="faq"><summary>Funciona sem internet ou sem a chave da IA?</summary><div><p>O painel e a API funcionam sem a IA e sem internet (com SQLite). O bot precisa do Telegram e do modelo de IA, e a extração de exigências de contratos precisa do modelo. Com o Ollama, a IA roda no próprio computador.</p></div></details>
-  <details class="faq"><summary>Onde estão os dados?</summary><div><p>No banco da própria empresa: o arquivo <code>alocacao.db</code> ou o Postgres do Docker. O que sai para fora é o contexto das mensagens do bot, enviado ao provedor de IA escolhido (seção 12).</p></div></details>
+  <details class="faq"><summary>Funciona sem internet ou sem a chave da IA?</summary><div><p>O painel e a API funcionam sem a IA e sem internet. O bot precisa do Telegram e do modelo de IA, e a extração de exigências de contratos precisa do modelo. Com o Ollama, a IA roda no próprio computador.</p></div></details>
+  <details class="faq"><summary>Onde estão os dados?</summary><div><p>No banco da própria empresa: o Postgres do Docker, no volume <code>pgdata</code>. O que sai para fora é o contexto das mensagens do bot, enviado ao provedor de IA escolhido (seção 12).</p></div></details>
 </section>
 
 <footer class="fim">Nomes e dados dos prints e exemplos são fictícios, criados por <code>scripts/seed.py</code>.</footer>

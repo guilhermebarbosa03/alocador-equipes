@@ -6,6 +6,7 @@ import secrets
 from pathlib import Path
 
 from dotenv import load_dotenv
+from sqlalchemy import URL
 
 load_dotenv()  # não sobrescreve variáveis que já existem no ambiente
 
@@ -23,7 +24,24 @@ def _bool(nome: str, padrao: bool) -> bool:
     return padrao if valor is None or not valor.strip() else valor.strip().lower() in ("1", "true", "sim", "yes", "on")
 
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./alocacao.db")
+def _database_url() -> str:
+    """DATABASE_URL, ou a conexão montada com as variáveis POSTGRES_* (as mesmas do Docker Compose)."""
+    if url := os.getenv("DATABASE_URL"):
+        return url
+    senha = os.getenv("POSTGRES_PASSWORD")
+    if not senha:
+        raise RuntimeError("Defina POSTGRES_PASSWORD no .env (veja .env.example).")
+    return URL.create(
+        "postgresql+psycopg",
+        username=os.getenv("POSTGRES_USER") or "alocacao",
+        password=senha,
+        host=os.getenv("POSTGRES_HOST") or "localhost",
+        port=int(os.getenv("POSTGRES_PORT") or 5433),
+        database=os.getenv("POSTGRES_DB") or "alocacao",
+    ).render_as_string(hide_password=False)
+
+
+DATABASE_URL = _database_url()
 
 # Todas as datas do sistema são horário local do negócio, guardadas sem fuso.
 APP_TIMEZONE = os.getenv("APP_TIMEZONE", "America/Sao_Paulo")
@@ -48,9 +66,6 @@ OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL") or "http://localhost:11434"
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 TELEGRAM_IDS_PERMITIDOS, TELEGRAM_USERNAMES_PERMITIDOS = _ids(os.getenv("TELEGRAM_USUARIOS_PERMITIDOS"))
-
-# Estado das conversas do agente (aprovações pendentes sobrevivem a reinícios)
-AGENTE_DB = os.getenv("AGENTE_DB", "./agente.db")
 
 # Avisos para a equipe pelo Telegram (alocado, removido, remarcado). Precisa do ID no cadastro.
 AVISOS_EQUIPE = _bool("AVISOS_EQUIPE", True)

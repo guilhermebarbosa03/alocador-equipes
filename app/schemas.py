@@ -54,13 +54,15 @@ class CertificacaoIn(_Orm):
 class _FuncionarioBase(BaseModel):
     nome: str = Field(min_length=1, max_length=120)
     papel: str = Field(min_length=1, max_length=60, examples=["tecnico", "engenheiro"])
-    email: str | None = None
-    telegram_id: str | None = Field(None, description="ID numérico do Telegram (a pessoa descobre mandando /id ao bot)")
+    email: str | None = Field(None, max_length=120)
+    telegram_id: str | None = Field(
+        None, max_length=40, description="ID numérico do Telegram (a pessoa descobre mandando /id ao bot)"
+    )
     carga_horaria_semanal: float = Field(44, gt=0, le=80)
     horas_max_dia: float = Field(8, gt=0, le=24)
     anos_experiencia: float = Field(0, ge=0, le=60)
     disponivel_viagem: bool = True
-    base: str | None = None
+    base: str | None = Field(None, max_length=120)
     resumo: str | None = None
     especialidades: list[EspecialidadeIn] = []
     certificacoes: list[CertificacaoIn] = []
@@ -158,10 +160,10 @@ class TarefaIn(_Intervalo):
     titulo: str = Field(min_length=1, max_length=160)
     descricao: str | None = None
     tipo: Literal["interna", "campo"] = "interna"
-    local: str | None = None
+    local: str | None = Field(None, max_length=160)
     horas_por_pessoa: float | None = Field(None, gt=0)
     prioridade: int = Field(3, ge=1, le=5)
-    contrato: str | None = None
+    contrato: str | None = Field(None, max_length=120)
     requisitos: list[RequisitoIn] = Field(min_length=1)
 
 
@@ -274,7 +276,7 @@ class Vencimento(BaseModel):
 
 class ContratoIn(BaseModel):
     codigo: str = Field(min_length=1, max_length=120, examples=["CT-2026-014"])
-    cliente: str | None = None
+    cliente: str | None = Field(None, max_length=160)
     certificacoes: list[str] = Field([], description="Obrigatórias para toda a equipe das tarefas do contrato")
     anos_experiencia_min: float = Field(0, ge=0, le=60)
     exige_tecnico_seguranca: bool = False
